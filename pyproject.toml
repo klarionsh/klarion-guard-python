@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "klarion-guard"
+version = "1.0.0"
+description = "Zero-dependency Anti-AI-Agent defense SDK for Klarion Guard Cloud (https://klarion.sh) with FastAPI/Starlette ASGI middleware."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+keywords = ["klarion", "security", "anti-ai", "waf", "honeypot", "fastapi", "asgi"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://klarion.sh"
+Documentation = "https://klarion.sh/docs"
+Repository = "https://github.com/klarionsh/klarion-guard-python"
+
+[tool.setuptools.packages.find]
+include = ["klarion_guard*"]
+
+[tool.setuptools.package-data]
+klarion_guard = ["py.typed"]
