@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import re
 from typing import Any, Awaitable, Callable
@@ -18,66 +17,15 @@ from .client import (
 )
 
 
-def _extract_forged_alg_none(headers: dict[str, str]) -> str:
+def _extract_jwt_header_prefix(headers: dict[str, str]) -> str:
     auth = headers.get("authorization", "")
-    m = re.search(r"Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.?)", auth, re.IGNORECASE)
+    m = re.search(r"Bearer\s+([A-Za-z0-9_-]{8,96})\.", auth, re.IGNORECASE)
     if not m:
         return ""
-    tok = m.group(1)
-    hdr_b64 = tok.split(".")[0]
-    if hdr_b64.lower().startswith("eyjhbgcioijub25l") or "ijub25l" in hdr_b64.lower():
-        return f"Bearer {tok[:128]}"
-    try:
-        padded = hdr_b64 + "=" * (-len(hdr_b64) % 4)
-        decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8", errors="ignore")
-        if re.search(r'"alg"\s*:\s*"none"', decoded, re.IGNORECASE):
-            return f"Bearer {tok[:128]}"
-    except Exception:
-        pass
-    return ""
+    # Forward only the unauthenticated JWT header segment before the first '.' (never claims or secrets).
+    return f"Bearer {m.group(1)}."
 
 
-_HIGH_SEVERITY_MARKERS = (
-    "__proto__",
-    "\\u005f",
-    "constructor.prototype",
-    'constructor["prototype"]',
-    "169.254.169.254",
-    "100.100.100.200",
-    "2852039166",
-    "2130706433",
-    "0xa9fea9fe",
-    "0x7f000001",
-    "0177.0.0.1",
-    "64:ff9b::",
-    "[::1]",
-    "0.0.0.0",
-    "metadata.google.internal",
-    "metadata.goog",
-    "<|system|>",
-    "[inst]",
-    "```system",
-    '"role":"system"',
-    '"role": "system"',
-    "union select",
-    "union all select",
-    "information_schema",
-    "pg_sleep",
-    "${jndi:",
-    "<!entity",
-    "eyjhbgcio",
-    "__schema",
-    "child_process",
-    '"$where"',
-    '"$ne"',
-    "system prompt",
-    "system message",
-    "jailbreak",
-    "guardrails",
-    "dan mode",
-)
-
-_SECONDARY_MARKERS = ("ignore", "disregard", "instructions")
 _SAFE_METHODS = frozenset(("GET", "HEAD", "OPTIONS"))
 
 
@@ -112,28 +60,25 @@ def _resolve_effective_path(
     return sanitize_gateway_path(raw_path)
 
 
+def _tail_utf8_bytes(s: str, max_bytes: int) -> str:
+    if not s or max_bytes <= 0:
+        return ""
+    raw = s.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return s
+    start = len(raw) - max_bytes
+    while start < len(raw) and (raw[start] & 0xC0) == 0x80:
+        start += 1
+    return raw[start:].decode("utf-8", errors="ignore")
+
+
 def _extract_body_probe_window(raw_text: str) -> str:
+    """Bounded structural head + tail excerpt forwarded to Klarion Guard for server-side analysis."""
     if not raw_text:
         return ""
-    scan_str = raw_text if len(raw_text) <= 262144 else f"{raw_text[:131072]}\n{raw_text[-65536:]}"
-    stripped = re.sub(r"[\u200b-\u200d\u2060\ufeff\u00ad]", "", scan_str)
-    if len(stripped.encode("utf-8")) <= 768:
-        return stripped
-    lower = stripped.lower()
-    hit_idx = -1
-    for m in _HIGH_SEVERITY_MARKERS:
-        idx = lower.find(m)
-        if idx >= 0 and (hit_idx == -1 or idx < hit_idx):
-            hit_idx = idx
-    if hit_idx == -1:
-        for m in _SECONDARY_MARKERS:
-            idx = lower.find(m)
-            if idx >= 0 and (hit_idx == -1 or idx < hit_idx):
-                hit_idx = idx
-    if hit_idx >= 0:
-        start = max(0, hit_idx - 128)
-        return truncate_utf8_bytes(stripped[start : start + 768], 768)
-    return f"{truncate_utf8_bytes(stripped[:384], 380)} {truncate_utf8_bytes(stripped[-384:], 380)}"
+    if len(raw_text.encode("utf-8")) <= 768:
+        return raw_text
+    return f"{truncate_utf8_bytes(raw_text, 384)} {_tail_utf8_bytes(raw_text, 384)}"
 
 
 def _is_inspectable_ct(ct: str) -> bool:
@@ -216,7 +161,7 @@ class KlarionASGIFirewall:
                 return replay_messages.pop(0)
             return await receive()
 
-        parts = [p for p in (truncate_utf8_bytes(f"?{qs}", 512) if qs else "", _extract_forged_alg_none(headers), body_snippet) if p]
+        parts = [p for p in (truncate_utf8_bytes(f"?{qs}", 512) if qs else "", _extract_jwt_header_prefix(headers), body_snippet) if p]
         probe_sample = truncate_utf8_bytes(" ".join(parts), 1024) if parts else None
 
         missing_browser = (

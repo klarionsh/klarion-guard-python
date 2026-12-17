@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "klarion-guard"
-version = "1.0.0"
+version = "1.0.1"
 description = "Zero-dependency Anti-AI-Agent defense SDK for Klarion Guard Cloud (https://klarion.sh) with FastAPI/Starlette ASGI middleware."
 readme = "README.md"
 requires-python = ">=3.10"
